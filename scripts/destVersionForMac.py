@@ -334,21 +334,23 @@ def get_tag_from_plist(data: dict) -> str:
         tag = f"{short_version}+build.{build}"
     return tag
 
-def compute_sha256(file_path: Path) -> str:
+def compute_hashes(file_path: Path) -> tuple[str, str]:
     """
-    计算文件的 sha256
+    单次读取文件，同时计算 MD5 和 SHA256
 
     Args:
         file_path (Path): 文件路径
 
     Returns:
-        str: 文件的 sha256 值
+        tuple[str, str]: (md5_hex, sha256_hex)
     """
-    digest = hashlib.sha256()
+    md5_digest = hashlib.md5()
+    sha256_digest = hashlib.sha256()
     with file_path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+            md5_digest.update(chunk)
+            sha256_digest.update(chunk)
+    return md5_digest.hexdigest(), sha256_digest.hexdigest()
 
 def parse_release_body(body: str) -> dict[str, str]:
     """
@@ -399,7 +401,7 @@ def build_release_notes(
     tag: str,
     build_version: str,
     download_link: str,
-    remote_md5: str,
+    md5_sum: str,
     sha256_sum: str,
     remote_size: str,
     remote_last_modified: str,
@@ -411,7 +413,7 @@ def build_release_notes(
         tag (str): 构建版本号
         build_version (str): 构建号（CFBundleVersion）
         download_link (str): 下载链接
-        remote_md5 (str): 远端md5的值
+        md5_sum (str): 文件的 md5 值
         sha256_sum (str): sha256的值
         remote_size (str): 文件大小
         remote_last_modified (str): 最后修改时间
@@ -430,7 +432,7 @@ def build_release_notes(
         "",
         "Source and checksums",
         f"- DownloadFrom: {download_link}",
-        f"- Md5: {remote_md5}",
+        f"- Md5: {md5_sum}",
         f"- Sha256: {sha256_sum}",
     ]
     if remote_size:
@@ -445,7 +447,7 @@ def write_sha_file(
     build_version: str,
     download_link: str,
     sha256_sum: str,
-    remote_md5: str,
+    md5_sum: str,
     remote_size: str,
     remote_last_modified: str,
 ) -> None:
@@ -458,7 +460,7 @@ def write_sha_file(
         build_version (str): 构建号（CFBundleVersion）
         download_link (str): 下载链接
         sha256_sum (str): sha256的值
-        remote_md5 (str): 远端md5的值
+        md5_sum (str): 文件的 md5 值
         remote_size (str): 文件大小
         remote_last_modified (str): 最后修改时间
     """
@@ -468,7 +470,7 @@ def write_sha_file(
     lines = [
         f"DestVersion: {tag}",
         f"BuildVersion: {build_version}",
-        f"Md5: {remote_md5}",
+        f"Md5: {md5_sum}",
         f"Sha256: {sha256_sum}",
     ]
     if remote_size:
@@ -525,7 +527,7 @@ def main() -> int:
             f"sha256={latest_sha256 or 'n/a'}"
         )
 
-        if remote_md5 and latest_md5 and remote_md5 == latest_md5:
+        if remote_md5 and latest_md5 and remote_md5.lower() == latest_md5.lower():
             if force_release:
                 log("MD5 matches latest release, but force release is enabled.")
             else:
@@ -552,7 +554,13 @@ def main() -> int:
         final_dmg = version_dir / f"WeChatMac-{tag}.dmg"
         shutil.copy2(dmg_path, final_dmg)
 
-        sha256_sum = compute_sha256(final_dmg)
+        md5_sum, sha256_sum = compute_hashes(final_dmg)
+        if remote_md5 and remote_md5.lower() != md5_sum:
+            log(
+                f"Warning: remote MD5 ({remote_md5}) differs from local MD5 ({md5_sum}); "
+                "using local MD5."
+            )
+        log(f"Computed MD5: {md5_sum}")
         log(f"Computed SHA256: {sha256_sum}")
         sha_file = version_dir / f"WeChatMac-{tag}.dmg.sha256"
         write_sha_file(
@@ -561,19 +569,17 @@ def main() -> int:
             build_version,
             download_link,
             sha256_sum,
-            remote_md5,
+            md5_sum,
             remote_size,
             remote_last_modified,
         )
 
-        if not latest_md5 and latest_sha256 and sha256_sum == latest_sha256:
+        if latest_sha256 and sha256_sum.lower() == latest_sha256.lower():
             if force_release:
                 log("SHA256 matches latest release, but force release is enabled.")
             else:
                 log("No new version detected by SHA256. Skipping release.")
                 return 0
-        if not latest_md5:
-            log("Latest release has no MD5, used SHA256 fallback check.")
 
         if tag_exists(tag):
             suffix = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
@@ -585,7 +591,7 @@ def main() -> int:
             tag,
             build_version,
             download_link,
-            remote_md5,
+            md5_sum,
             sha256_sum,
             remote_size,
             remote_last_modified,
