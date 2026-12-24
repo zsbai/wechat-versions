@@ -287,6 +287,25 @@ def read_info_plist(dmg_path: Path) -> dict:
     return read_info_plist_with_7z(dmg_path)
 
 
+def get_build_version_from_plist(data: dict) -> str:
+    """
+    从 Info.plist 字典中提取构建号（CFBundleVersion）
+
+    Args:
+        data (dict): 解析后的 Info.plist 字典
+
+    Raises:
+        RuntimeError: 如果 CFBundleVersion 未找到
+
+    Returns:
+        str: 构建号
+    """
+    build = str(data.get("CFBundleVersion", "")).strip()
+    if not build:
+        raise RuntimeError("CFBundleVersion not found.")
+    return build
+
+
 def get_tag_from_plist(data: dict) -> str:
     """
     解析 Info.plist 字典构建 Tag 标签
@@ -304,13 +323,11 @@ def get_tag_from_plist(data: dict) -> str:
         str: 构建标签
     """
     short_version = str(data.get("CFBundleShortVersionString", "")).strip()
-    build = str(data.get("CFBundleVersion", "")).strip()
+    build = get_build_version_from_plist(data)
     version = str(data.get("WeChatBundleVersion", "")).strip()
 
     if not short_version:
         raise RuntimeError("CFBundleShortVersionString not found.")
-    if not build:
-        raise RuntimeError("CFBundleVersion not found.")
     if version:
         tag = version
     else:
@@ -380,6 +397,7 @@ def tag_exists(tag: str) -> bool:
 
 def build_release_notes(
     tag: str,
+    build_version: str,
     download_link: str,
     remote_md5: str,
     sha256_sum: str,
@@ -391,6 +409,7 @@ def build_release_notes(
 
     Args:
         tag (str): 构建版本号
+        build_version (str): 构建号（CFBundleVersion）
         download_link (str): 下载链接
         remote_md5 (str): 远端md5的值
         sha256_sum (str): sha256的值
@@ -407,6 +426,7 @@ def build_release_notes(
         "",
         "Release details",
         f"- DestVersion: {tag}",
+        f"- BuildVersion: {build_version}",
         "",
         "Source and checksums",
         f"- DownloadFrom: {download_link}",
@@ -422,6 +442,7 @@ def build_release_notes(
 def write_sha_file(
     sha_file: Path,
     tag: str,
+    build_version: str,
     download_link: str,
     sha256_sum: str,
     remote_md5: str,
@@ -434,6 +455,7 @@ def write_sha_file(
     Args:
         sha_file (Path): SHA 文件路径
         tag (str): 构建标签
+        build_version (str): 构建号（CFBundleVersion）
         download_link (str): 下载链接
         sha256_sum (str): sha256的值
         remote_md5 (str): 远端md5的值
@@ -445,6 +467,7 @@ def write_sha_file(
     )
     lines = [
         f"DestVersion: {tag}",
+        f"BuildVersion: {build_version}",
         f"Md5: {remote_md5}",
         f"Sha256: {sha256_sum}",
     ]
@@ -519,7 +542,8 @@ def main() -> int:
         log("Reading Info.plist from DMG...")
         plist_data = read_info_plist(dmg_path)
         tag = get_tag_from_plist(plist_data)
-        log(f"Detected tag: {tag}")
+        build_version = get_build_version_from_plist(plist_data)
+        log(f"Detected tag: {tag}, build: {build_version}")
 
         # Step 6: prepare release assets in workspace.
         log("Preparing release assets...")
@@ -534,6 +558,7 @@ def main() -> int:
         write_sha_file(
             sha_file,
             tag,
+            build_version,
             download_link,
             sha256_sum,
             remote_md5,
@@ -555,9 +580,10 @@ def main() -> int:
             tag = f"{tag}_{suffix}"
         log(f"Release tag: {tag}")
 
-        title = f"Wechat For Mac {tag}"
+        title = f"Wechat For Mac {tag} ({build_version})"
         notes_content = build_release_notes(
             tag,
+            build_version,
             download_link,
             remote_md5,
             sha256_sum,
