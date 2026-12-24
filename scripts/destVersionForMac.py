@@ -370,6 +370,32 @@ def parse_release_body(body: str) -> dict[str, str]:
         info[key.lstrip("- ").strip()] = value.strip()
     return info
 
+def matches_latest_head_metadata(
+    download_link: str,
+    remote_size: str,
+    remote_last_modified: str,
+    latest_info: dict[str, str],
+) -> bool:
+    """
+    通过下载链接、Content-Length 和 Last-Modified 与最新 release 元数据比对，
+    判断是否可以在下载前直接跳过。三项必须均非空且完全一致才返回 True。
+    """
+    latest_download_link = latest_info.get("DownloadFrom", "")
+    latest_size = latest_info.get("ContentLength", "")
+    latest_last_modified = latest_info.get("LastModified", "")
+    return bool(
+        download_link
+        and latest_download_link
+        and remote_size
+        and latest_size
+        and remote_last_modified
+        and latest_last_modified
+        and download_link == latest_download_link
+        and remote_size == latest_size
+        and remote_last_modified == latest_last_modified
+    )
+
+
 def get_latest_release_info() -> dict[str, str]:
     """
     获取最新 GitHub release 的信息，返回一个包含键值对的字典。
@@ -516,15 +542,19 @@ def main() -> int:
             f"last_modified={remote_last_modified or 'n/a'}"
         )
 
-        # Step 3: compare with latest release by MD5 to avoid downloads.
+        # Step 3: compare with latest release metadata to avoid unnecessary downloads.
         log("Fetching latest GitHub release info...")
         latest_info = get_latest_release_info()
         latest_md5 = latest_info.get("Md5", "")
         latest_sha256 = latest_info.get("Sha256", "")
+        latest_size = latest_info.get("ContentLength", "")
+        latest_last_modified = latest_info.get("LastModified", "")
         log(
             "Latest release: "
             f"md5={latest_md5 or 'n/a'}, "
-            f"sha256={latest_sha256 or 'n/a'}"
+            f"sha256={latest_sha256 or 'n/a'}, "
+            f"size={latest_size or 'n/a'}, "
+            f"last_modified={latest_last_modified or 'n/a'}"
         )
 
         if remote_md5 and latest_md5 and remote_md5.lower() == latest_md5.lower():
@@ -532,6 +562,20 @@ def main() -> int:
                 log("MD5 matches latest release, but force release is enabled.")
             else:
                 log("No new version detected by MD5. Skipping download.")
+                return 0
+        elif matches_latest_head_metadata(
+            download_link, remote_size, remote_last_modified, latest_info
+        ):
+            if force_release:
+                log(
+                    "HEAD metadata (URL, Content-Length, Last-Modified) matches "
+                    "latest release, but force release is enabled."
+                )
+            else:
+                log(
+                    "No new version detected by HEAD metadata "
+                    "(URL, Content-Length, Last-Modified). Skipping download."
+                )
                 return 0
 
         # Step 4: download DMG with retry.
