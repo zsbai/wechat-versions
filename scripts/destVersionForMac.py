@@ -175,29 +175,134 @@ def detach_dmg(mount_dir: str) -> None:
     """
     run(["hdiutil", "detach", mount_dir], check=False)
 
-def get_tag_from_plist(mount_dir: str) -> str:
+def read_info_plist_with_hdiutil(dmg_path: Path) -> dict:
     """
-    解析 Info.plist 构建 Tag 标签
+    在 macOS 上通过 hdiutil 挂载 DMG 并读取 WeChat.app/Contents/Info.plist。
+
+    Args:
+        dmg_path (Path): dmg 镜像文件路径
+
+    Raises:
+        RuntimeError: 如果挂载失败或未找到 Info.plist
+
+    Returns:
+        dict: 解析后的 Info.plist 字典
+    """
+    mount_dir = ""
+    try:
+        mount_dir = mount_dmg(dmg_path)
+        info_plist = Path(mount_dir) / "WeChat.app" / "Contents" / "Info.plist"
+        if not info_plist.exists():
+            raise RuntimeError("Info.plist not found in mounted volume.")
+        with info_plist.open("rb") as handle:
+            return plistlib.load(handle)
+    finally:
+        if mount_dir:
+            detach_dmg(mount_dir)
+
+
+def find_7z_binary() -> str:
+    """
+    查找可用的 7zz 或 7z 可执行文件。
+    """
+    for binary in ("7zz", "7z"):
+        resolved = shutil.which(binary)
+        if resolved:
+            return resolved
+    raise RuntimeError("Neither '7zz' nor '7z' was found in PATH.")
+
+
+def extract_file_with_7z(
+    seven_zip: str, dmg_path: Path, inner_path: str
+) -> bytes:
+    """
+    使用 7zz/7z 将镜像内的单个文件流式提取到内存（bytes）。
+    """
+    result = subprocess.run(
+        [seven_zip, "x", "-so", str(dmg_path), inner_path],
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if result.returncode != 0 or not result.stdout:
+        stderr_msg = result.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(
+            f"Failed to extract '{inner_path}' with {seven_zip} "
+            f"(exit {result.returncode}): {stderr_msg}"
+        )
+    return result.stdout
+
+
+def find_info_plist_path_with_7z(seven_zip: str, dmg_path: Path) -> str:
+    """
+    通过 7zz/7z 列出镜像内容，定位顶层 WeChat.app/Contents/Info.plist 的路径。
+    """
+    result = run([seven_zip, "l", "-slt", str(dmg_path)])
+    pattern = re.compile(r"^Path = ((?:.*/)?WeChat\.app/Contents/Info\.plist)$")
+    candidates: list[str] = []
+    for line in result.stdout.splitlines():
+        match = pattern.match(line.strip())
+        if not match:
+            continue
+        path = match.group(1)
+        lowered = path.lower()
+        if any(
+            part in lowered
+            for part in ("frameworks/", "plugins/", "xpcservices/", "helpers/")
+        ):
+            continue
+        candidates.append(path)
+    if not candidates:
+        raise RuntimeError("WeChat.app/Contents/Info.plist not found in DMG.")
+    return min(candidates, key=len)
+
+
+def read_info_plist_with_7z(dmg_path: Path) -> dict:
+    """
+    使用 7zz/7z 精准提取 DMG 中的 WeChat.app/Contents/Info.plist 并解析。
+
+    Args:
+        dmg_path (Path): dmg 镜像文件路径
+
+    Returns:
+        dict: 解析后的 Info.plist 字典
+    """
+    seven_zip = find_7z_binary()
+    default_path = "WeChat.app/Contents/Info.plist"
+    try:
+        raw_plist = extract_file_with_7z(seven_zip, dmg_path, default_path)
+    except RuntimeError:
+        located_path = find_info_plist_path_with_7z(seven_zip, dmg_path)
+        raw_plist = extract_file_with_7z(seven_zip, dmg_path, located_path)
+    return plistlib.loads(raw_plist)
+
+
+def read_info_plist(dmg_path: Path) -> dict:
+    """
+    读取 DMG 中的 Info.plist。
+    在 macOS 上使用原生 hdiutil，在 Linux 等其他平台上使用 7zz/7z。
+    """
+    if sys.platform == "darwin":
+        return read_info_plist_with_hdiutil(dmg_path)
+    return read_info_plist_with_7z(dmg_path)
+
+
+def get_tag_from_plist(data: dict) -> str:
+    """
+    解析 Info.plist 字典构建 Tag 标签
 
     如果 WeChatBundleVersion 存在则直接使用，否则使用 CFBundleShortVersionString 和 CFBundleVersion 组合的形式。
 
     Args:
-        mount_dir (str): 挂载路径
+        data (dict): 解析后的 Info.plist 字典
 
     Raises:
-        RuntimeError: 如果 Info.plist 文件未找到
         RuntimeError: 如果 CFBundleShortVersionString 未找到
         RuntimeError: 如果 CFBundleVersion 未找到
 
     Returns:
         str: 构建标签
     """
-    # Info.plist lives inside the mounted WeChat.app bundle.
-    info_plist = Path(mount_dir) / "WeChat.app" / "Contents" / "Info.plist"
-    if not info_plist.exists():
-        raise RuntimeError("Info.plist not found in mounted volume.")
-    with info_plist.open("rb") as handle:
-        data = plistlib.load(handle)
     short_version = str(data.get("CFBundleShortVersionString", "")).strip()
     build = str(data.get("CFBundleVersion", "")).strip()
     version = str(data.get("WeChatBundleVersion", "")).strip()
@@ -359,7 +464,6 @@ def main() -> int:
     BASE_DIR.mkdir(parents=True, exist_ok=True)
     TEMP_DIR.mkdir(parents=True, exist_ok=True)
 
-    mount_dir = ""
     try:
         force_release = os.environ.get("FORCE_RELEASE", "").strip().lower() in {
             "1",
@@ -411,12 +515,10 @@ def main() -> int:
         download_with_retry(download_link, dmg_path)
         log(f"Downloaded DMG to {dmg_path}")
 
-        # Step 5: mount DMG and read plist values.
-        log("Mounting DMG and reading Info.plist...")
-        mount_dir = mount_dmg(dmg_path)
-        tag = get_tag_from_plist(mount_dir)
-        detach_dmg(mount_dir)
-        mount_dir = ""
+        # Step 5: extract Info.plist from DMG and read plist values.
+        log("Reading Info.plist from DMG...")
+        plist_data = read_info_plist(dmg_path)
+        tag = get_tag_from_plist(plist_data)
         log(f"Detected tag: {tag}")
 
         # Step 6: prepare release assets in workspace.
@@ -486,9 +588,7 @@ def main() -> int:
 
         return 0
     finally:
-        # Always detach and cleanup to keep workspace tidy.
-        if mount_dir:
-            detach_dmg(mount_dir)
+        # Always cleanup to keep workspace tidy.
         shutil.rmtree(BASE_DIR, ignore_errors=True)
         log("Cleanup completed.")
 

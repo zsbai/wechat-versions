@@ -12,12 +12,23 @@ on:
 
 jobs:
   save_new_wechat:
-    runs-on: macOS-latest
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
+
+      - name: Install 7zz
+        run: |
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          curl -fsSL https://github.com/ip7z/7zip/releases/download/26.06/7z2606-linux-x64.tar.xz \
+            | tar -xJ -C "$tmp_dir" 7zzs
+          sudo install -m 0755 "$tmp_dir/7zzs" /usr/local/bin/7zz
+          7zz --help | sed -n '1,3p'
 
       - name: Check new version and push
-        env: 
+        env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          FORCE_RELEASE: ${{ github.event.inputs.force_release }}
+          FORCE_RELEASE: ${{ inputs.force_release }}
         run: python3 ./scripts/destVersionForMac.py
