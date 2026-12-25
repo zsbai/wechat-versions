@@ -17,6 +17,7 @@ WEBSITE_URL = "https://mac.weixin.qq.com/?t=mac&lang=zh_CN"
 BASE_DIR = Path.cwd() / "WeChatMac"
 TEMP_DIR = BASE_DIR / "temp"
 
+
 class DownloadLinkParser(html.parser.HTMLParser):
     """
     从微信 Mac 官方网站的 HTML 中解析下载链接。
@@ -33,6 +34,7 @@ class DownloadLinkParser(html.parser.HTMLParser):
         classes = attrs_dict.get("class", "").split()
         if "download-button" in classes:
             self.link = attrs_dict.get("href", "").strip()
+
 
 def run(
     cmd: list[str], check: bool = True, capture: bool = True
@@ -56,6 +58,7 @@ def run(
         stderr=subprocess.STDOUT if capture else None,
     )
 
+
 def log(message: str) -> None:
     """
     打印日志信息并立即刷新输出缓冲区。
@@ -64,6 +67,7 @@ def log(message: str) -> None:
         message (str): 要打印的日志信息。
     """
     print(message, flush=True)
+
 
 def fetch_download_link() -> str:
     """
@@ -84,6 +88,7 @@ def fetch_download_link() -> str:
         raise RuntimeError("Download link not found on website.")
     return parser.link
 
+
 def fetch_head_metadata(url: str) -> dict[str, str]:
     """
     使用 HEAD 请求从直接文件链接读取元数据。
@@ -99,7 +104,10 @@ def fetch_head_metadata(url: str) -> dict[str, str]:
         try:
             request = urllib.request.Request(url, method="HEAD")
             with urllib.request.urlopen(request) as response:
-                return {key.lower(): value.strip() for key, value in response.headers.items()}
+                return {
+                    key.lower(): value.strip()
+                    for key, value in response.headers.items()
+                }
         except Exception as exc:
             last_error = exc
             if attempt < attempts:
@@ -108,6 +116,7 @@ def fetch_head_metadata(url: str) -> dict[str, str]:
     if last_error:
         log(f"HEAD request failed after {attempts} attempts: {last_error}")
         return {}
+
 
 def download_with_retry(url: str, dest: Path) -> None:
     """
@@ -146,6 +155,7 @@ def download_with_retry(url: str, dest: Path) -> None:
     if last_error:
         raise last_error
 
+
 def mount_dmg(dmg_path: Path) -> str:
     """
     挂载目标 dmg 镜像到本地
@@ -166,6 +176,7 @@ def mount_dmg(dmg_path: Path) -> str:
         raise RuntimeError("Failed to mount DMG.")
     return matches[-1].strip()
 
+
 def detach_dmg(mount_dir: str) -> None:
     """
     解除挂载对应目录
@@ -174,6 +185,7 @@ def detach_dmg(mount_dir: str) -> None:
         mount_dir (str): 挂载点路径
     """
     run(["hdiutil", "detach", mount_dir], check=False)
+
 
 def read_info_plist_with_hdiutil(dmg_path: Path) -> dict:
     """
@@ -212,9 +224,7 @@ def find_7z_binary() -> str:
     raise RuntimeError("Neither '7zz' nor '7z' was found in PATH.")
 
 
-def extract_file_with_7z(
-    seven_zip: str, dmg_path: Path, inner_path: str
-) -> bytes:
+def extract_file_with_7z(seven_zip: str, dmg_path: Path, inner_path: str) -> bytes:
     """
     使用 7zz/7z 将镜像内的单个文件流式提取到内存（bytes）。
     """
@@ -334,6 +344,7 @@ def get_tag_from_plist(data: dict) -> str:
         tag = f"{short_version}+build.{build}"
     return tag
 
+
 def compute_hashes(file_path: Path) -> tuple[str, str]:
     """
     单次读取文件，同时计算 MD5 和 SHA256
@@ -352,6 +363,7 @@ def compute_hashes(file_path: Path) -> tuple[str, str]:
             sha256_digest.update(chunk)
     return md5_digest.hexdigest(), sha256_digest.hexdigest()
 
+
 def parse_release_body(body: str) -> dict[str, str]:
     """
     从 GitHub release 的 body 文本中解析出键值对信息，返回一个字典。
@@ -369,6 +381,7 @@ def parse_release_body(body: str) -> dict[str, str]:
         key, value = line.split(":", 1)
         info[key.lstrip("- ").strip()] = value.strip()
     return info
+
 
 def matches_latest_head_metadata(
     download_link: str,
@@ -410,6 +423,7 @@ def get_latest_release_info() -> dict[str, str]:
         return {}
     return parse_release_body(result.stdout)
 
+
 def tag_exists(tag: str) -> bool:
     """
     检查指定的 Git 标签是否已经存在于远程仓库中。
@@ -422,6 +436,7 @@ def tag_exists(tag: str) -> bool:
     """
     result = run(["gh", "release", "view", tag, "--json", "tagName"], check=False)
     return result.returncode == 0
+
 
 def build_release_notes(
     tag: str,
@@ -467,6 +482,7 @@ def build_release_notes(
         lines.append(f"- LastModified: {remote_last_modified}")
     return "\n".join(lines) + "\n"
 
+
 def write_sha_file(
     sha_file: Path,
     tag: str,
@@ -510,6 +526,7 @@ def write_sha_file(
         ]
     )
     sha_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
 
 def main() -> int:
     BASE_DIR.mkdir(parents=True, exist_ok=True)
@@ -667,6 +684,7 @@ def main() -> int:
         # Always cleanup to keep workspace tidy.
         shutil.rmtree(BASE_DIR, ignore_errors=True)
         log("Cleanup completed.")
+
 
 if __name__ == "__main__":
     try:

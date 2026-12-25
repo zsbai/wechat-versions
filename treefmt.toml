@@ -1,0 +1,11 @@
+[global]
+on-unmatched = "debug"
+
+[formatter.python]
+command = "ruff"
+options = ["format"]
+includes = ["*.py"]
+
+[formatter.nix]
+command = "nixfmt"
+includes = ["*.nix"]

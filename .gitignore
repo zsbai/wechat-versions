@@ -1,5 +1,15 @@
 temp/
 
+# Dev environment & formatter caches
+.direnv/
+.envrc.local
+.pre-commit-config.yaml
+.ruff_cache/
+__pycache__/
+*.py[cod]
+result
+result-*
+
 ################################################################################
 # This below was automatically created for macOS system
 ################################################################################
